@@ -79,10 +79,12 @@ interface BoardRow {
 }
 
 function arg(name: string): string | undefined {
-  const at = process.argv.indexOf(`--${name}`);
+  const flag = `--${name}`;
+  const at = process.argv.indexOf(flag);
   if (at >= 0 && at + 1 < process.argv.length) return process.argv[at + 1];
-  const withEquals = process.argv.find((a) => a.startsWith(`--${name}=`));
-  return withEquals === undefined ? undefined : withEquals.slice(name.length + 3);
+  const prefix = `${flag}=`;
+  const withEquals = process.argv.find((a) => a.startsWith(prefix));
+  return withEquals === undefined ? undefined : withEquals.slice(prefix.length);
 }
 
 function snapshotPath(): string {
@@ -107,6 +109,10 @@ function outputDir(): string {
   return existsSync("/output") ? "/output" : join(ROOT, "out");
 }
 
+function finiteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
 function parseSnapshot(text: string): Snapshot {
   const raw = JSON.parse(text) as Record<string, unknown>;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("snapshot.json is not a JSON object");
@@ -127,8 +133,8 @@ function parseSnapshot(text: string): Snapshot {
       category: typeof p.category === "string" ? p.category : null,
       chains: Array.isArray(p.chains) ? p.chains.filter((c): c is string => typeof c === "string") : [],
       tvl_usd: p.tvl_usd,
-      change_7d: typeof p.change_7d === "number" && Number.isFinite(p.change_7d) ? p.change_7d : null,
-      mcap_usd: typeof p.mcap_usd === "number" && Number.isFinite(p.mcap_usd) ? p.mcap_usd : null,
+      change_7d: finiteNumber(p.change_7d),
+      mcap_usd: finiteNumber(p.mcap_usd),
       listed_at: typeof p.listed_at === "string" ? p.listed_at : null,
       gecko_id: typeof p.gecko_id === "string" ? p.gecko_id : null,
       symbol: typeof p.symbol === "string" ? p.symbol : null,
@@ -137,10 +143,14 @@ function parseSnapshot(text: string): Snapshot {
   return { as_of: raw.as_of, source: raw.source, floor_usd: raw.floor_usd, protocols, watchlist: raw.watchlist as string[] };
 }
 
+function parseUtcDate(date: string): number {
+  return Date.parse(`${date}T00:00:00Z`);
+}
+
 function ageDays(asOf: string, listedAt: string | null): number | null {
   if (listedAt === null) return null;
-  const a = Date.parse(`${asOf}T00:00:00Z`);
-  const b = Date.parse(`${listedAt}T00:00:00Z`);
+  const a = parseUtcDate(asOf);
+  const b = parseUtcDate(listedAt);
   if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
   return Math.max(0, Math.floor((a - b) / 86_400_000));
 }
@@ -257,6 +267,10 @@ function categoryAction(p: SnapshotProtocol, capital: number, chain: string): st
   return `Deposit $${capital} of USDC into ${p.name} on ${chain} and keep the position open.`;
 }
 
+function truncateStep(step: string): string {
+  return step.length > 600 ? `${step.slice(0, 596)}...` : step;
+}
+
 function farmSteps(p: SnapshotProtocol, age: number | null): string[] {
   const chain = p.chains[0] ?? "its main chain";
   const capital = capitalFor(p);
@@ -270,7 +284,7 @@ function farmSteps(p: SnapshotProtocol, age: number | null): string[] {
     `Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes. Cost: no fee to check, and never pay to claim. Time: 10 minutes.`,
     `Write the wallet, the dates and every transaction in a farm log so you can repeat the position or unwind it. Cost: nothing but the log. Time: 5 minutes.`,
   ];
-  return steps.map((s) => (s.length > 600 ? `${s.slice(0, 596)}...` : s));
+  return steps.map(truncateStep);
 }
 
 function buildBoard(snapshot: Snapshot): BoardRow[] {
@@ -370,6 +384,10 @@ function copyTree(from: string, to: string): string[] {
   return copied;
 }
 
+function writeTextFile(path: string, contents: string): void {
+  writeFileSync(path, contents);
+}
+
 function main(): void {
   const input = snapshotPath();
   const out = outputDir();
@@ -410,8 +428,8 @@ function main(): void {
   };
 
   mkdirSync(out, { recursive: true });
-  writeFileSync(join(out, "board.json"), `${JSON.stringify(board, null, 2)}\n`);
-  writeFileSync(join(out, "data.js"), `window.RADAR=${JSON.stringify(radar)};\n`);
+  writeTextFile(join(out, "board.json"), `${JSON.stringify(board, null, 2)}\n`);
+  writeTextFile(join(out, "data.js"), `window.RADAR=${JSON.stringify(radar)};\n`);
   const dashboardFiles = copyTree(join(ROOT, "dashboard"), join(out, "dashboard"));
   if (!dashboardFiles.includes("index.html") || !dashboardFiles.some((f) => f.endsWith(".css")) || !dashboardFiles.some((f) => f.endsWith(".js"))) {
     throw new Error("dashboard/ must hold index.html and at least one .css and one .js file");
@@ -421,7 +439,7 @@ function main(): void {
   for (const name of shots) {
     if (!PLAIN_NAME.test(name)) throw new Error(`screenshots/${name}: name is not a plain dossier image name`);
   }
-  writeFileSync(join(out, "dossier.json"), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: DASHBOARD_CAPS }));
+  writeTextFile(join(out, "dossier.json"), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: DASHBOARD_CAPS }));
 
   console.log(`snapshot: ${input}`);
   console.log(`protocols=${snapshot.protocols.length} watchlist=${snapshot.watchlist.length} board=${rows.length} early=${earlyRows}`);
